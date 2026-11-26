@@ -57,6 +57,25 @@ model_list:
       api_base: os.environ/AZURE_OPENAI_BASE
       api_version: os.environ/AZURE_OPENAI_API_VERSION
 
+  # --- ms-foundry-wus-xs (westus) 上的 gpt-6.2 / gpt-6.1-terra ---
+  - model_name: gpt-6.2-sol
+    litellm_params:
+      model: azure/gpt-6.2-sol
+      api_base: https://ms-foundry-wus-xs.services.ai.azure.com
+      api_version: os.environ/AZURE_OPENAI_API_VERSION
+
+  - model_name: gpt-6.2-astra
+    litellm_params:
+      model: azure/gpt-6.2-astra
+      api_base: https://ms-foundry-wus-xs.services.ai.azure.com
+      api_version: os.environ/AZURE_OPENAI_API_VERSION
+
+  - model_name: gpt-6.1-terra
+    litellm_params:
+      model: azure/gpt-6.1-terra
+      api_base: https://ms-foundry-wus-xs.services.ai.azure.com
+      api_version: os.environ/AZURE_OPENAI_API_VERSION
+
   # --- Decision auto router 额外候选（见 decision_router.yaml 的 tiers）---
   - model_name: gpt-5.4-nano
     litellm_params:

@@ -53,6 +53,7 @@ LiteLLM 使用 `azure/` provider 和 `DefaultAzureCredential`。在本地，它�
 | `gpt-5.6-terra` | `azure/` | Chat Completions | 5.6 fallback 链第二部署 |
 | `gpt-5.6-luna` | `azure/` | Chat Completions | 5.6 fallback 链最终部署 |
 | `gpt-6-astra` | `azure/` | Chat Completions | Foundry 上的 `gpt-6-astra` 部署 |
+| `gpt-6.2-sol` / `gpt-6.2-astra` / `gpt-6.1-terra` | `azure/` | Responses / Chat Completions | `ms-foundry-wus-xs`（westus）上的部署 |
 | `auto` / `auto-quality` / `auto-economy` / `auto-fast` | Decision 路由 | Responses / Chat | 由 Microsoft-Decision-1.1 按回合选择模型与 effort，见下文 |
 
 `model-router` 配置了 `use_chat_completions_api: true`：客户端也可调用 LiteLLM 的
