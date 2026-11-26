@@ -107,6 +107,72 @@ class DecisionRouterHook(CustomLogger):
         except Exception:  # noqa: BLE001
             return None
 
+    @staticmethod
+    def _boundary(params: Any) -> tuple | None:
+        """Encryption boundary of a deployment: reasoning encrypted by one Foundry resource cannot be
+        decrypted by another (verified: 400 "Encrypted content could not be decrypted")."""
+        get = params.get if isinstance(params, dict) else (lambda key: getattr(params, key, None))
+        base = get("api_base")
+        return (str(base).rstrip("/"), get("api_key")) if base else None
+
+    def _group_boundaries(self, model_group: str) -> set[tuple]:
+        router = self.router
+        if router is None:
+            return set()
+        try:
+            deployments = router.get_model_list(model_name=model_group) or []
+        except Exception:  # noqa: BLE001
+            return set()
+        return {b for d in deployments if (b := self._boundary(d.get("litellm_params") or {})) is not None}
+
+    def _strip_foreign_encrypted_items(self, data: dict, target: str, previous_model: str | None) -> int:
+        """Drop reasoning items that the target model's resource cannot decrypt.
+
+        Items carry their origin deployment in LiteLLM-encoded ids; an item whose origin is on another
+        resource is removed whole (like encrypted_content_failover does). Items without a decodable
+        origin are removed only when the conversation is moving from a model on another resource.
+        Messages, tool calls and tool outputs are always kept.
+        """
+        items = data.get("input")
+        router = self.router
+        if not isinstance(items, list) or router is None:
+            return 0
+        targets = self._group_boundaries(target)
+        if not targets:
+            return 0
+        previous_foreign = False
+        if previous_model and previous_model != target:
+            previous = self._group_boundaries(previous_model)
+            previous_foreign = bool(previous) and not (previous & targets)
+        try:
+            from litellm.router_utils.pre_call_checks.encrypted_content_affinity_check import (
+                EncryptedContentAffinityCheck,
+            )
+        except Exception:  # noqa: BLE001
+            return 0
+        kept: list = []
+        for item in items:
+            encrypted = isinstance(item, dict) and (
+                item.get("type") == "reasoning"
+                or "encrypted_content" in item
+                or str(item.get("id", "")).startswith("encitem_")
+            )
+            if encrypted:
+                origin_id = EncryptedContentAffinityCheck._extract_model_id_from_input([item])
+                if origin_id:
+                    deployment = router.get_deployment(model_id=origin_id)
+                    boundary = self._boundary(deployment.litellm_params) if deployment is not None else None
+                    foreign = boundary is not None and boundary not in targets
+                else:
+                    foreign = previous_foreign
+                if foreign:
+                    continue
+            kept.append(item)
+        removed = len(items) - len(kept)
+        if removed:
+            data["input"] = kept
+        return removed
+
     def _is_ack(self, view: ConversationView) -> bool:
         current = view.current_request
         if current is None or current.images:
@@ -241,6 +307,9 @@ class DecisionRouterHook(CustomLogger):
         # Rewrite the request.
         data["model"] = result.model
         self._apply_effort(data, view, result.effort)
+        stripped = self._strip_foreign_encrypted_items(data, result.model, session.model if session else None)
+        if stripped:
+            result.notes.append(f"removed {stripped} reasoning item(s) encrypted by another resource")
         overhead_ms = (time.perf_counter() - started) * 1000
         info = {
             "alias": alias,

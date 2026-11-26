@@ -118,10 +118,12 @@ GPT 识别支持模型组名称、`litellm_params.model` 的部署名称，以�
 
 | 档位 | 候选（按顺序） | effort |
 |---|---|---|
-| light | gpt-5.6-luna, gpt-5.4-nano | low |
-| standard | gpt-5.6-terra, gpt-5.4 | medium |
-| strong | gpt-6-sol, gpt-5.6-sol | medium |
-| frontier | gpt-6-astra, gpt-6.1-sol | high |
+| light | gpt-6-luna | low |
+| standard | gpt-6.1-terra | medium |
+| strong | gpt-6.2-sol, gpt-6.1-sol | medium |
+| frontier | gpt-6.2-astra, gpt-6-astra | high |
+
+候选分布在两个资源上：gpt-6-luna、gpt-6.1-sol、gpt-6-astra 在 `AZURE_OPENAI_BASE`，gpt-6.2-*、gpt-6.1-terra 在 `AZURE_OPENAI_BASE_WUS`。加密 reasoning 不能跨资源解密，切换到另一资源的模型时，hook 会删除来自原资源的 reasoning 条目，同资源的条目、消息和工具调用都保留。
 
 Agent 的工具循环续跑不调用 Decision，直接沿用当前模型；新回合约增加 0.45s。设计、实测数据和调参说明见 [docs/decision_router.md](docs/decision_router.md)，配置见 [decision_router.yaml](decision_router.yaml)。
 

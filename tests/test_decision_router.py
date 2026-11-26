@@ -259,77 +259,77 @@ class PolicyTests(unittest.TestCase):
 
     def test_effort_per_tier_and_preference(self):
         r = self.run_policy(signals(STRONG))
-        self.assertEqual((r.model, r.effort), ("gpt-6-sol", "medium"))
+        self.assertEqual((r.model, r.effort), ("gpt-6.2-sol", "medium"))
         self.assertEqual(self.run_policy(signals(STRONG), preference="quality").effort, "high")
         self.assertEqual(self.run_policy(signals(STRONG), preference="speed").effort, "low")
         self.assertEqual(self.run_policy(signals(LIGHT), preference="speed").effort, "low")
 
     def test_continuation_never_downgrades(self):
-        s = SessionState(model="gpt-6-sol", tier="strong")
+        s = SessionState(model="gpt-6.2-sol", tier="strong")
         r = self.run_policy(signals(LIGHT, intent="continue"), session=s, view=self.multi)
-        self.assertEqual((r.model, r.reason), ("gpt-6-sol", "continue_stay"))
+        self.assertEqual((r.model, r.reason), ("gpt-6.2-sol", "continue_stay"))
 
     def test_continuation_upgrades_with_enough_mass(self):
-        s = SessionState(model="gpt-5.6-terra", tier="standard")
+        s = SessionState(model="gpt-6.1-terra", tier="standard")
         r = self.run_policy(signals(FRONTIER, intent="continue"), session=s, view=self.multi)
         self.assertEqual((r.tier, r.reason), ("frontier", "continue_upgrade"))
         weak = signals([0.1, 0.6, 0.25, 0.05], intent="continue")  # base standard -> stay
         self.assertEqual(self.run_policy(weak, session=s, view=self.multi).tier, "standard")
 
     def test_escalation_bumps_one_tier(self):
-        s = SessionState(model="gpt-5.6-terra", tier="standard")
+        s = SessionState(model="gpt-6.1-terra", tier="standard")
         r = self.run_policy(signals(STANDARD, intent="continue", escalate=0.95), session=s, view=self.multi)
         self.assertEqual((r.tier, r.reason), ("strong", "escalate"))
-        top = SessionState(model="gpt-6-astra", tier="frontier")
+        top = SessionState(model="gpt-6.2-astra", tier="frontier")
         self.assertEqual(self.run_policy(signals(STANDARD, intent="continue", escalate=0.95), session=top, view=self.multi).tier, "frontier")
 
     def test_chitchat_keeps_current_model(self):
-        s = SessionState(model="gpt-6-astra", tier="frontier")
+        s = SessionState(model="gpt-6.2-astra", tier="frontier")
         r = self.run_policy(signals(LIGHT, intent="chitchat"), session=s, view=self.multi)
-        self.assertEqual((r.model, r.reason), ("gpt-6-astra", "chitchat_stay"))
+        self.assertEqual((r.model, r.reason), ("gpt-6.2-astra", "chitchat_stay"))
 
     def test_new_task_downgrade_when_it_pays(self):
-        s = SessionState(model="gpt-6-astra", tier="frontier")
+        s = SessionState(model="gpt-6.2-astra", tier="frontier")
         r = self.run_policy(signals(LIGHT, intent="new_task"), session=s, view=self.multi)
         self.assertEqual((r.tier, r.reason), ("light", "new_task_downgrade"))
 
     def test_new_task_keeps_cache_when_downgrade_does_not_pay(self):
         c = cfg(prices={
-            "gpt-6-sol": {"input": 5.0, "cached_input": 0.05, "output": 10.0},
-            "gpt-5.6-terra": {"input": 4.5, "cached_input": 0.45, "output": 9.0},
+            "gpt-6.2-sol": {"input": 5.0, "cached_input": 0.05, "output": 10.0},
+            "gpt-6.1-terra": {"input": 4.5, "cached_input": 0.45, "output": 9.0},
         })
-        s = SessionState(model="gpt-6-sol", tier="strong")
+        s = SessionState(model="gpt-6.2-sol", tier="strong")
         big = build_view({"messages": [{"role": "user", "content": "x " * 400_000}, {"role": "assistant", "content": "a"}, {"role": "user", "content": "q2"}]})
         r = decide_route(c, RoutingInputs("balanced", big, s, signals(STANDARD, intent="new_task"), lambda m: True))
-        self.assertEqual((r.model, r.reason), ("gpt-6-sol", "new_task_keep_cache"))
-        ok, detail = downgrade_pays_off(c, "gpt-6-sol", "gpt-5.6-terra", big.approx_context_tokens)
+        self.assertEqual((r.model, r.reason), ("gpt-6.2-sol", "new_task_keep_cache"))
+        ok, detail = downgrade_pays_off(c, "gpt-6.2-sol", "gpt-6.1-terra", big.approx_context_tokens)
         self.assertFalse(ok, detail)
 
     def test_unhealthy_candidate_skipped_then_tier_shift_up(self):
-        r = self.run_policy(signals(STRONG), healthy=lambda m: m != "gpt-6-sol")
-        self.assertEqual(r.model, "gpt-5.6-sol")
-        r = self.run_policy(signals(STRONG), healthy=lambda m: m not in ("gpt-6-sol", "gpt-5.6-sol"))
+        r = self.run_policy(signals(STRONG), healthy=lambda m: m != "gpt-6.2-sol")
+        self.assertEqual(r.model, "gpt-6.1-sol")
+        r = self.run_policy(signals(STRONG), healthy=lambda m: m not in ("gpt-6.2-sol", "gpt-6.1-sol"))
         self.assertEqual(r.tier, "frontier")
         self.assertTrue(any("unavailable" in n for n in r.notes))
 
     def test_session_model_preferred_within_tier(self):
-        s = SessionState(model="gpt-5.4", tier="standard")
-        r = self.run_policy(signals(STANDARD, intent="continue"), session=s, view=self.multi)
-        self.assertEqual(r.model, "gpt-5.4")
+        s = SessionState(model="gpt-6.1-sol", tier="strong")  # second candidate of the tier
+        r = self.run_policy(signals(STRONG, intent="continue"), session=s, view=self.multi)
+        self.assertEqual(r.model, "gpt-6.1-sol")
 
     def test_context_window_filter(self):
-        c = cfg(context_windows={"gpt-5.6-luna": 1000, "gpt-5.4-nano": 1000})
+        c = cfg(context_windows={"gpt-6-luna": 1000})
         big = build_view({"messages": [{"role": "user", "content": "word " * 20000}]})
         r = decide_route(c, RoutingInputs("balanced", big, None, signals(LIGHT), lambda m: True))
         self.assertEqual(r.tier, "standard")
 
     def test_speed_prefers_lowest_latency(self):
-        lat = {"gpt-5.6-terra": 3.0, "gpt-5.4": 1.0}
-        r = self.run_policy(signals(STANDARD), preference="speed", latency=lat.get)
-        self.assertEqual(r.model, "gpt-5.4")
+        lat = {"gpt-6.2-sol": 3.0, "gpt-6.1-sol": 1.0}
+        r = self.run_policy(signals(STRONG), preference="speed", latency=lat.get)
+        self.assertEqual(r.model, "gpt-6.1-sol")
 
     def test_no_decision_paths(self):
-        s = SessionState(model="gpt-6-sol", tier="strong")
+        s = SessionState(model="gpt-6.2-sol", tier="strong")
         self.assertEqual(self.run_policy(None, session=s, skip_reason="tool_continuation").reason, "sticky:tool_continuation")
         r = self.run_policy(None, skip_reason="decision_error")
         self.assertEqual((r.tier, r.reason), ("standard", "default:decision_error"))
@@ -430,9 +430,9 @@ class HookTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_non_auto_models_untouched(self):
         hook = self.make_hook()
-        data = {"model": "gpt-5.4", "input": "hi"}
+        data = {"model": "gpt-6.2-sol", "input": "hi"}
         self.assertIsNone(await self.call(hook, data))
-        self.assertEqual(data["model"], "gpt-5.4")
+        self.assertEqual(data["model"], "gpt-6.2-sol")
         self.assertEqual(hook.client.calls, [])
 
     async def test_codex_turn_then_tool_loop_is_sticky_without_decision_calls(self):
@@ -440,7 +440,7 @@ class HookTests(unittest.IsolatedAsyncioTestCase):
         hook = self.make_hook(decision)
         first = {"model": "auto", "prompt_cache_key": "c1", "input": codex_input(), "reasoning": {"effort": "medium", "summary": "auto"}}
         out = await self.call(hook, first)
-        self.assertEqual(out["model"], "gpt-6-sol")
+        self.assertEqual(out["model"], "gpt-6.2-sol")
         self.assertEqual(out["reasoning"], {"effort": "medium", "summary": "auto"})
         self.assertEqual(len(decision.calls), 1)
         self.assertEqual(out["metadata"]["decision_router"]["reason"], "decision")
@@ -449,7 +449,7 @@ class HookTests(unittest.IsolatedAsyncioTestCase):
         for _ in range(5):
             loop = {"model": "auto", "prompt_cache_key": "c1", "input": codex_input(tool_loop=True), "reasoning": {"effort": "medium"}}
             out = await self.call(hook, loop)
-            self.assertEqual(out["model"], "gpt-6-sol")
+            self.assertEqual(out["model"], "gpt-6.2-sol")
             self.assertEqual(out["metadata"]["decision_router"]["reason"], "sticky:tool_continuation")
         self.assertEqual(len(decision.calls), 1)
 
@@ -460,12 +460,12 @@ class HookTests(unittest.IsolatedAsyncioTestCase):
         history = [("帮我把认证模块迁移到 JWT", "已完成迁移")]
         decision.result = signals(LIGHT, intent="continue")
         out = await self.call(hook, {"model": "auto", "prompt_cache_key": "c2", "input": codex_input(history=history, user_text="把日志也加上")})
-        self.assertEqual((out["model"], out["metadata"]["decision_router"]["reason"]), ("gpt-6-sol", "continue_stay"))
+        self.assertEqual((out["model"], out["metadata"]["decision_router"]["reason"]), ("gpt-6.2-sol", "continue_stay"))
         self.assertTrue(decision.calls[-1][1], "follow-up turns must ask the history questions")
         decision.result = signals(LIGHT, intent="new_task")
         history.append(("把日志也加上", "好了"))
         out = await self.call(hook, {"model": "auto", "prompt_cache_key": "c2", "input": codex_input(history=history, user_text="python 怎么取时间戳")})
-        self.assertEqual(out["model"], "gpt-5.6-luna")
+        self.assertEqual(out["model"], "gpt-6-luna")
         self.assertTrue(out["metadata"]["decision_router"]["switched"])
         self.assertEqual(out["reasoning"]["effort"], "low")
 
@@ -477,30 +477,30 @@ class HookTests(unittest.IsolatedAsyncioTestCase):
         await self.call(hook, {**base, "input": codex_input()})  # same turn re-sent
         out = await self.call(hook, {**base, "input": codex_input(history=[("帮我把认证模块迁移到 JWT", "要继续吗？")], user_text="继续")})
         self.assertEqual(len(decision.calls), 1)
-        self.assertEqual(out["model"], "gpt-6-astra")
+        self.assertEqual(out["model"], "gpt-6.2-astra")
         self.assertEqual(out["metadata"]["decision_router"]["reason"], "sticky:ack")
 
     async def test_decision_failure_falls_back(self):
         hook = self.make_hook(FakeDecision(error=DecisionError("timeout")))
         out = await self.call(hook, {"model": "auto", "messages": [{"role": "user", "content": "hello"}]})
-        self.assertEqual(out["model"], "gpt-5.6-terra")
+        self.assertEqual(out["model"], "gpt-6.1-terra")
         self.assertEqual(out["metadata"]["decision_router"]["reason"], "default:decision_error")
 
     async def test_unexpected_exception_never_fails_request(self):
         hook = self.make_hook()
         with mock.patch.object(hook, "route", side_effect=RuntimeError("boom")):
             out = await self.call(hook, {"model": "auto", "messages": [{"role": "user", "content": "hello"}]})
-        self.assertEqual(out["model"], "gpt-5.6-terra")
+        self.assertEqual(out["model"], "gpt-6.1-terra")
 
     async def test_chat_effort_and_preferences(self):
         decision = FakeDecision(signals([0.0, 0.55, 0.3, 0.15]))
         hook = self.make_hook(decision)
         out = await self.call(hook, {"model": "auto", "messages": [{"role": "user", "content": "x"}], "reasoning_effort": "low"})
-        self.assertEqual(out["model"], "gpt-5.6-terra")  # client effort low -> economy
+        self.assertEqual(out["model"], "gpt-6.1-terra")  # client effort low -> economy
         self.assertEqual(out["reasoning_effort"], "medium")
         self.assertEqual(out["metadata"]["decision_router"]["preference_source"], "client_effort:low")
         out = await self.call(hook, {"model": "auto-quality", "messages": [{"role": "user", "content": "y"}]})
-        self.assertEqual((out["model"], out["reasoning_effort"]), ("gpt-6-astra", "high"))
+        self.assertEqual((out["model"], out["reasoning_effort"]), ("gpt-6.2-astra", "high"))
         hdr = {"model": "auto", "messages": [{"role": "user", "content": "z"}], "reasoning_effort": "low",
                "proxy_server_request": {"headers": {"X-Auto-Router-Preference": "quality"}}}
         out = await self.call(hook, hdr)
@@ -511,33 +511,33 @@ class HookTests(unittest.IsolatedAsyncioTestCase):
         hook = self.make_hook(decision)
         out = await self.call(hook, {"model": "auto", "messages": [{"role": "user", "content": "x"}],
                                      "proxy_server_request": {"headers": {"x-auto-router-tier": "frontier"}}})
-        self.assertEqual(out["model"], "gpt-6-astra")
+        self.assertEqual(out["model"], "gpt-6.2-astra")
         self.assertEqual(decision.calls, [])
 
     async def test_cooldown_and_failures_steer_away(self):
-        router = FakeRouter(models=["gpt-5.6-sol", "gpt-6-sol"])  # gpt-6-sol exists but cooling down
+        router = FakeRouter(models=["gpt-6.1-sol", "gpt-6.2-sol"])  # gpt-6.2-sol exists but cooling down
         hook = self.make_hook(FakeDecision(signals(STRONG)), router=router)
         with mock.patch("litellm.router_utils.cooldown_handlers._async_get_cooldown_deployments",
-                        new=mock.AsyncMock(return_value=["id-gpt-6-sol"])):
+                        new=mock.AsyncMock(return_value=["id-gpt-6.2-sol"])):
             out = await self.call(hook, {"model": "auto", "messages": [{"role": "user", "content": "a"}]})
-        self.assertEqual(out["model"], "gpt-5.6-sol")
+        self.assertEqual(out["model"], "gpt-6.1-sol")
 
         hook2 = self.make_hook(FakeDecision(signals(STRONG)))
         for _ in range(4):
-            await hook2.async_log_failure_event({"standard_logging_object": {"model_group": "gpt-6-sol"},
+            await hook2.async_log_failure_event({"standard_logging_object": {"model_group": "gpt-6.2-sol"},
                                                  "exception": mock.Mock(status_code=429)}, None, None, None)
         out = await self.call(hook2, {"model": "auto", "messages": [{"role": "user", "content": "b"}]})
-        self.assertEqual(out["model"], "gpt-5.6-sol")
+        self.assertEqual(out["model"], "gpt-6.1-sol")
 
     async def test_bad_request_failures_do_not_mark_unhealthy(self):
         hook = self.make_hook()
         for _ in range(5):
-            await hook.async_log_failure_event({"standard_logging_object": {"model_group": "gpt-6-sol"},
+            await hook.async_log_failure_event({"standard_logging_object": {"model_group": "gpt-6.2-sol"},
                                                 "exception": mock.Mock(status_code=400)}, None, None, None)
-        self.assertTrue(hook.health.locally_healthy("gpt-6-sol"))
+        self.assertTrue(hook.health.locally_healthy("gpt-6.2-sol"))
 
     async def test_session_recovered_from_encrypted_origin_after_restart(self):
-        router = FakeRouter(models=["gpt-6-astra"], deployments={"dep-astra": mock.Mock(model_name="gpt-6-astra")})
+        router = FakeRouter(models=["gpt-6.2-astra"], deployments={"dep-astra": mock.Mock(model_name="gpt-6.2-astra")})
         decision = FakeDecision(signals(LIGHT))
         hook = self.make_hook(decision, router=router)
         with mock.patch(
@@ -545,7 +545,7 @@ class HookTests(unittest.IsolatedAsyncioTestCase):
             return_value="dep-astra",
         ):
             out = await self.call(hook, {"model": "auto", "prompt_cache_key": "lost", "input": codex_input(tool_loop=True)})
-        self.assertEqual(out["model"], "gpt-6-astra")
+        self.assertEqual(out["model"], "gpt-6.2-astra")
         self.assertEqual(decision.calls, [])
 
     async def test_response_headers_and_log(self):
@@ -555,11 +555,87 @@ class HookTests(unittest.IsolatedAsyncioTestCase):
             data = {"model": "auto", "messages": [{"role": "user", "content": "secret text"}]}
             await self.call(hook, data)
             headers = await hook.async_post_call_response_headers_hook(data, None, None)
-            self.assertEqual(headers["x-auto-router-model"], "gpt-6-sol")
+            self.assertEqual(headers["x-auto-router-model"], "gpt-6.2-sol")
             self.assertEqual(headers["x-auto-router-tier"], "strong")
             record = json.loads(log.read_text().splitlines()[-1])
-            self.assertEqual(record["model"], "gpt-6-sol")
+            self.assertEqual(record["model"], "gpt-6.2-sol")
             self.assertNotIn("secret text", log.read_text())
+
+    # ---- cross-resource encrypted reasoning -------------------------------------------------
+
+    XS = "https://xs.services.ai.azure.com"
+    WUS = "https://wus.services.ai.azure.com"
+
+    def two_resource_router(self):
+        bases = {"gpt-6-luna": self.XS, "gpt-6-astra": self.XS, "gpt-6.1-sol": self.XS,
+                 "gpt-6.2-sol": self.WUS, "gpt-6.2-astra": self.WUS, "gpt-6.1-terra": self.WUS}
+
+        class Router(FakeRouter):
+            def get_model_list(self, model_name=None):
+                return [{"model_info": {"id": f"id-{model_name}"}, "litellm_params": {"api_base": bases[model_name]}}]
+
+            def get_deployment(self, model_id):
+                name = model_id.removeprefix("id-")
+                return mock.Mock(model_name=name, litellm_params={"api_base": bases[name]}) if name in bases else None
+
+        return Router(models=list(bases))
+
+    @staticmethod
+    def reasoning(origin):
+        return {"type": "reasoning", "id": f"encitem_{origin}", "encrypted_content": "x", "origin": origin}
+
+    def origin_patch(self):
+        return mock.patch(
+            "litellm.router_utils.pre_call_checks.encrypted_content_affinity_check.EncryptedContentAffinityCheck._extract_model_id_from_input",
+            side_effect=lambda items: next((f"id-{i['origin']}" for i in items if isinstance(i, dict) and i.get("origin")), None),
+        )
+
+    async def test_switching_resource_drops_foreign_reasoning_only(self):
+        hook = self.make_hook(FakeDecision(signals(STRONG)), router=self.two_resource_router())
+        history = [
+            {"type": "message", "role": "user", "content": "turn 1"},
+            self.reasoning("gpt-6-luna"),  # xs
+            {"type": "function_call", "name": "shell", "call_id": "c1", "arguments": "{}"},
+            {"type": "function_call_output", "call_id": "c1", "output": "ok"},
+            {"type": "message", "role": "assistant", "content": "done"},
+            self.reasoning("gpt-6.1-terra"),  # wus
+            {"type": "message", "role": "user", "content": "harder follow-up"},
+        ]
+        with self.origin_patch():
+            out = await self.call(hook, {"model": "auto", "input": list(history)})
+        self.assertEqual(out["model"], "gpt-6.2-sol")  # wus
+        kept = [i.get("origin") for i in out["input"] if i.get("type") == "reasoning"]
+        self.assertEqual(kept, ["gpt-6.1-terra"])  # same-resource reasoning survives
+        self.assertEqual(len(out["input"]), len(history) - 1)  # messages and tool items all kept
+        self.assertTrue(any("another resource" in n for n in out["metadata"]["decision_router"]["notes"]))
+
+    async def test_same_resource_keeps_all_reasoning(self):
+        hook = self.make_hook(FakeDecision(signals(STRONG)), router=self.two_resource_router())
+        items = [{"type": "message", "role": "user", "content": "q"}, self.reasoning("gpt-6.1-terra"),
+                 {"type": "message", "role": "user", "content": "q2"}]
+        with self.origin_patch():
+            out = await self.call(hook, {"model": "auto", "input": list(items)})
+        self.assertEqual(out["input"], items)
+
+    async def test_unattributed_reasoning_dropped_only_when_leaving_previous_resource(self):
+        hook = self.make_hook(FakeDecision(signals(LIGHT)), router=self.two_resource_router())
+        raw = {"type": "reasoning", "id": "rs_raw", "encrypted_content": "x"}  # no litellm origin
+        base = {"model": "auto", "prompt_cache_key": "xr"}
+        hook.sessions.put(  # previous turn ran on gpt-6.2-sol (wus); next decision -> gpt-6-luna (xs)
+            session_key({**base, "input": []}, build_view({"input": [{"role": "user", "content": "a"}]}), "key1|auto"),
+            SessionState(model="gpt-6.2-sol", tier="strong"),
+        )
+        hook.client.result = signals(LIGHT, intent="new_task")
+        items = [{"role": "user", "content": "a"}, raw, {"role": "assistant", "content": "b"}, {"role": "user", "content": "c"}]
+        with self.origin_patch():
+            out = await self.call(hook, {**base, "input": list(items)})
+        self.assertEqual(out["model"], "gpt-6-luna")
+        self.assertNotIn(raw, out["input"])
+        # staying on the same resource keeps an unattributed item
+        hook2 = self.make_hook(FakeDecision(signals(STRONG)), router=self.two_resource_router())
+        with self.origin_patch():
+            out2 = await self.call(hook2, {"model": "auto", "input": list(items)})
+        self.assertIn(raw, out2["input"])
 
     async def test_responses_metadata_key_is_reused(self):
         hook = self.make_hook()

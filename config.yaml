@@ -31,7 +31,7 @@ model_list:
       api_base: os.environ/AZURE_OPENAI_BASE
       api_version: os.environ/AZURE_OPENAI_API_VERSION
 
-  # --- gpt-6 三个部署（astra / sol / luna）---
+  # --- gpt-6 / gpt-6.1 部署（AZURE_OPENAI_BASE）---
   - model_name: gpt-6-astra
     litellm_params:
       model: azure/gpt-6-astra
@@ -47,6 +47,12 @@ model_list:
   - model_name: gpt-6-luna
     litellm_params:
       model: azure/gpt-6-luna
+      api_base: os.environ/AZURE_OPENAI_BASE
+      api_version: os.environ/AZURE_OPENAI_API_VERSION
+
+  - model_name: gpt-6.1-sol
+    litellm_params:
+      model: azure/gpt-6.1-sol
       api_base: os.environ/AZURE_OPENAI_BASE
       api_version: os.environ/AZURE_OPENAI_API_VERSION
 
@@ -69,56 +75,37 @@ model_list:
       api_base: os.environ/AZURE_OPENAI_BASE_WUS
       api_version: os.environ/AZURE_OPENAI_API_VERSION
 
-  # --- Decision auto router 额外候选（见 decision_router.yaml 的 tiers）---
-  - model_name: gpt-5.4-nano
-    litellm_params:
-      model: azure/gpt-5.4-nano
-      api_base: os.environ/AZURE_OPENAI_BASE
-      api_version: os.environ/AZURE_OPENAI_API_VERSION
-
-  - model_name: gpt-5.4
-    litellm_params:
-      model: azure/gpt-5.4
-      api_base: os.environ/AZURE_OPENAI_BASE
-      api_version: os.environ/AZURE_OPENAI_API_VERSION
-
-  - model_name: gpt-6.1-sol
-    litellm_params:
-      model: azure/gpt-6.1-sol
-      api_base: os.environ/AZURE_OPENAI_BASE
-      api_version: os.environ/AZURE_OPENAI_API_VERSION
-
   # --- auto 模式（Microsoft-Decision-1.1 智能路由）---
   # decision_router_hook 在 pre-call 阶段把这些名字改写为选中的真实模型组。
-  # 下面的 azure/gpt-5.6-terra 只是 hook 未加载时的兜底部署，正常情况下不会被调用。
+  # 下面的 azure/gpt-6.1-terra 只是 hook 未加载时的兜底部署，正常情况下不会被调用。
   - model_name: auto
     litellm_params:
-      model: azure/gpt-5.6-terra
-      api_base: os.environ/AZURE_OPENAI_BASE
+      model: azure/gpt-6.1-terra
+      api_base: os.environ/AZURE_OPENAI_BASE_WUS
       api_version: os.environ/AZURE_OPENAI_API_VERSION
     model_info:
       description: "Decision-1.1 auto router (balanced; preference follows client reasoning effort)"
 
   - model_name: auto-quality
     litellm_params:
-      model: azure/gpt-5.6-terra
-      api_base: os.environ/AZURE_OPENAI_BASE
+      model: azure/gpt-6.1-terra
+      api_base: os.environ/AZURE_OPENAI_BASE_WUS
       api_version: os.environ/AZURE_OPENAI_API_VERSION
     model_info:
       description: "Decision-1.1 auto router, quality first"
 
   - model_name: auto-economy
     litellm_params:
-      model: azure/gpt-5.6-terra
-      api_base: os.environ/AZURE_OPENAI_BASE
+      model: azure/gpt-6.1-terra
+      api_base: os.environ/AZURE_OPENAI_BASE_WUS
       api_version: os.environ/AZURE_OPENAI_API_VERSION
     model_info:
       description: "Decision-1.1 auto router, cost first"
 
   - model_name: auto-fast
     litellm_params:
-      model: azure/gpt-5.6-terra
-      api_base: os.environ/AZURE_OPENAI_BASE
+      model: azure/gpt-6.1-terra
+      api_base: os.environ/AZURE_OPENAI_BASE_WUS
       api_version: os.environ/AZURE_OPENAI_API_VERSION
     model_info:
       description: "Decision-1.1 auto router, latency first"
@@ -141,12 +128,17 @@ router_settings:
   fallbacks:
     - gpt-5.6-sol: ["gpt-5.6-terra"]
     - gpt-5.6-terra: ["gpt-5.6-luna"]
-    # auto router 各档位的同档备选（运行时故障兜底；选路阶段的负载感知见 decision_router.yaml）
-    - gpt-5.6-luna: ["gpt-5.4-nano"]
-    - gpt-5.4: ["gpt-5.6-terra"]
     - gpt-6-sol: ["gpt-5.6-sol"]
+    # auto 候选的运行时兜底：只在同一资源内互备。加密 reasoning 不能跨资源解密，
+    # 跨资源 fallback 遇到带加密历史的请求会被 encrypted_content_failover 拒绝。
+    # AZURE_OPENAI_BASE (ai-foundry-xs)
+    - gpt-6-luna: ["gpt-5.6-luna"]
+    - gpt-6.1-sol: ["gpt-6-sol"]
     - gpt-6-astra: ["gpt-6.1-sol"]
-    - gpt-6.1-sol: ["gpt-6-astra"]
+    # AZURE_OPENAI_BASE_WUS (ms-foundry-wus-xs)
+    - gpt-6.1-terra: ["gpt-6.2-sol"]
+    - gpt-6.2-sol: ["gpt-6.2-astra"]
+    - gpt-6.2-astra: ["gpt-6.2-sol"]
   # 自定义 callback 对所有 GPT 模型保留加密亲和，故障时允许清理 reasoning 后跨资源重试。
   # 未显式配置的 GPT 模型组由 callback 自动补齐一次重试策略；显式策略优先。
   model_group_retry_policy:

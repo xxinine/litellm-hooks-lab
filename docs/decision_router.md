@@ -70,9 +70,15 @@ Decision-1.1 不是聊天模型，调用的是 `POST {AZURE_OPENAI_BASE}/provide
 
 **cache 经济账**：设 T 为上下文 token、K 为一个回合的请求数（默认 6）、O 为每次输出（默认 600）。
 留在当前模型的成本 = `K·T·cached_cur + K·O·out_cur`；切换的成本 = `T·in_new`（首个请求 cache 失效）`+ (K−1)·T·cached_new + K·O·out_new`。
-只有切换至少省 25% 时才降级。上下文越长、两档价差越小，越倾向于留在原模型。价格默认取 litellm 价格表；gpt-6-sol / gpt-6.1-sol 不在表中，yaml 里填的是**估算值，请按实际报价修正**。
+只有切换至少省 25% 时才降级。上下文越长、两档价差越小，越倾向于留在原模型。价格取自 litellm 价格表（当前候选都在表中），也可以在 yaml 的 `prices` 中覆盖。
 
-跨模型切换时，加密 reasoning 不需要清理：已实测同一 Foundry 资源上 gpt-5.4-nano、gpt-6-sol、gpt-5.6-* 之间互相接受对方的 `encrypted_content`（双向）。跨资源的情况仍由现有的 `encrypted_content_failover` 负责清理。
+**加密 reasoning 与资源边界**（实测）：
+- 同一个 Foundry 资源上，不同 GPT 模型互相接受对方的 `encrypted_content`（双向）；
+- 跨资源一律 400："Encrypted content could not be decrypted or parsed"（ai-foundry-xs ↔ ms-foundry-wus-xs，三个方向都测过）。
+
+候选分布在两个资源上，所以 hook 每次改写请求后，都会逐条检查 `input` 里的 reasoning 条目：LiteLLM 在条目 id 中编码了来源部署，来源资源与目标模型不同的条目会被整条删除；同资源的条目、消息、工具调用和工具输出都保留。无法解析来源的条目，只在会话从另一个资源的模型切换过来时才删除。删除的代价是新模型看不到旧资源上的隐藏推理，由于切换只发生在用户回合边界，这部分推理对新回合价值有限。实测 gpt-6.2-sol(wus) → gpt-6-luna(xs) → gpt-6.2-astra(wus) 这样来回切换，每一轮都返回 200，并且带工具调用历史也正常。
+
+运行时 fallback（config.yaml `router_settings.fallbacks`）只在同一资源内互备，因为 `encrypted_content_failover` 会拒绝把带加密历史的请求 fallback 到另一个资源的其他模型组。
 
 ### 3.3 超长上下文
 
@@ -84,12 +90,12 @@ Decision-1.1 的窗口是 32K，Agent 会话动辄几十万 token。state 只保
 - 统计信息：用户回合数、工具调用数、最近用过的工具、近似上下文大小、最近失败的工具结果数，以及一段错误摘录；
 - **丢弃**：system/developer 指令、AGENTS.md、`<environment_context>`、`<turn_aborted>`、`<system-reminder>` 等 harness 注入，以及工具输出正文。对于 Codex 桌面端的 `## My request for Codex:`，只取标记之后的内容。
 
-实测：约 197 万字符（约 52 万 token）的会话，state 约 2.4K 字符（1775 token），构造耗时 16ms，Decision 时延 441ms。上下文大小还会参与选模：候选的 `context_window × 0.85` 放不下当前上下文时会被跳过（例如 gpt-5.4-nano 只有 272K）。
+实测：约 197 万字符（约 52 万 token）的会话，state 约 2.4K 字符（1775 token），构造耗时 16ms，Decision 时延 441ms。上下文大小还会参与选模：候选的 `context_window × 0.85` 放不下当前上下文时会被跳过（当前候选都是 922K）。
 
 ## 4. 实测结果（2026-11-26）
 
 - `tests/eval_decision_router.py`：29 个人工标注用例（中英文，单轮和多轮，含指代、省略、意图切换、升级诉求）。**档位准确率 29/29，意图准确率 10/10**，Decision 时延 p50 438ms。
-- `tests/e2e_decision_router.py`：经由真实 proxy 全部通过。打招呼走 light；并发扣款排查走 strong(gpt-6-sol)，2 次工具续跑全部粘滞；同会话插问简单问题被识别为新任务并降级到 luna（带着 gpt-6-sol 的加密 reasoning 也正常）；"上线后还是重复扣款"升级到 frontier(gpt-6-astra)；Chat Completions 流式 + auto-fast 正常。
+- `tests/e2e_decision_router.py`：经由真实 proxy 全部通过。打招呼走 light；并发扣款排查走 strong(gpt-6.2-sol, wus)，2 次工具续跑全部粘滞；同会话插问简单问题被识别为新任务并降级到 gpt-6-luna(xs)，跨资源时自动删除了 1 条 wus 的 reasoning；"上线后还是重复扣款"升级到 frontier(gpt-6.2-astra)；Chat Completions 流式 + auto-fast 正常。
 - 真实 Codex CLI 0.154（`codex exec`，model=auto）：首轮 terra（Decision 439ms），工具循环粘滞（0.5ms）；`resume` 跟进识别为 continue 并保持模型；"谢谢"识别为 chitchat 并保持模型。
 
 ## 5. 运维
@@ -113,6 +119,6 @@ set -a; source .env; set +a; .venv/bin/python tests/eval_decision_router.py --po
 ## 6. 已知限制
 
 - 档位说明和阈值是用 29 个用例校准的，还应该用真实流量的日志持续复核（可用 `log_state_preview` 抽样）。
-- 价格中 gpt-6-sol / gpt-6.1-sol 为估算值。
+- light、standard 档各只有一个候选，整档不可用时会改用相邻档位。
 - `/v1/messages`（Anthropic 格式）只负责选模型，不改写 effort。候选池都是 GPT 部署，Claude Code 这类客户端经 litellm 转换后的兼容性未验证。
 - Decision 只在回合边界做判断；一个回合内部（例如工具循环中途发现任务比预想的难）不会升级。下一条用户消息、或 escalate 信号会触发升级。

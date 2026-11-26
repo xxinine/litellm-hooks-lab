@@ -22,50 +22,48 @@ decision:
 
 # 档位：从便宜到强排序。description 会原样交给 Decision 模型作为 choice 选项说明，措辞直接影响路由准确率。
 # models: 同档位候选（litellm model_name），按优先级排列；不可用/上下文放不下时顺延。
+# 候选分布在两个资源上（AZURE_OPENAI_BASE / AZURE_OPENAI_BASE_WUS）。加密 reasoning 不能跨资源解密，
+# 切换到另一个资源的模型时，hook 会删除来自原资源的 reasoning 条目（消息和工具调用保留）。
 tiers:
   - name: light
     description: >-
       Trivial requests: greetings, thanks, simple factual questions, translating or rephrasing short text,
       explaining a single command or concept, tiny one-line edits, running a single obvious command,
       checking status. No real reasoning or multi-step work.
-    models: [gpt-5.6-luna, gpt-5.4-nano]
+    models: [gpt-6-luna]
     reasoning_effort: low
   - name: standard
     description: >-
       Routine coding or writing: implement or modify a small function or a single file, write a script,
       fix a bug whose error message points to the cause, add a few tests, explain how some code works,
       write docs or emails, straightforward data processing.
-    models: [gpt-5.6-terra, gpt-5.4]
+    models: [gpt-6.1-terra]
     reasoning_effort: medium
   - name: strong
     description: >-
       Substantial engineering: features or refactors spanning several files or modules, debugging without
       an obvious cause, performance or concurrency problems, integrating unfamiliar APIs, designing a
       module or data model, careful analysis of a long document or code base.
-    models: [gpt-6-sol, gpt-5.6-sol]
+    models: [gpt-6.2-sol, gpt-6.1-sol]
     reasoning_effort: medium
   - name: frontier
     description: >-
       Hardest work: system architecture with deep trade-offs, large migrations, elusive root causes after
       previous attempts failed, security-critical or correctness-critical code, novel algorithms,
       mathematical proofs, research-level reasoning.
-    models: [gpt-6-astra, gpt-6.1-sol]
+    models: [gpt-6.2-astra, gpt-6-astra]
     reasoning_effort: high
 
 # Decision 不可用、且会话没有历史模型时使用的档位
 default_tier: standard
 
 # 价格（USD / 1M tokens），用于"模型切换 vs prompt cache"经济性判断。
-# 未列出的模型自动从 litellm 价格表读取 azure/<model>。
-# gpt-6-sol / gpt-6.1-sol 不在 litellm 价格表中，以下为估算值，请按实际报价修正。
-prices:
-  gpt-6-sol: {input: 5.0, cached_input: 0.5, output: 30.0}
-  gpt-6.1-sol: {input: 5.0, cached_input: 0.5, output: 30.0}
+# 未列出的模型自动从 litellm 价格表读取 azure/<model>（当前候选都在表中）。需要覆盖时写成：
+#   gpt-6.2-sol: {input: 2.0, cached_input: 0.1, output: 10.0}
+prices: {}
 
-# 上下文窗口（tokens）。未列出的模型从 litellm 价格表读取 max_input_tokens。
-context_windows:
-  gpt-6-sol: 922000
-  gpt-6.1-sol: 922000
+# 上下文窗口（tokens）。未列出的模型从 litellm 价格表读取 max_input_tokens（当前候选均为 922000）。
+context_windows: {}
 
 # 用户偏好：
 #   cumulative_threshold: 选择"累计概率首次达到阈值"的最低档位；越高越偏向质量。
