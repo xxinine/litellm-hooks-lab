@@ -38,6 +38,12 @@ class EncryptedContentFailoverTests(unittest.IsolatedAsyncioTestCase):
         self.config = yaml.safe_load((ROOT / "config.yaml").read_text())
         env = dotenv_values(ROOT / ".env")
         nodes = deepcopy([node for node in self.config["model_list"] if node["model_name"] == MODEL])
+        if len(nodes) == 1:
+            # config.yaml serves gpt-6-sol from one resource only; simulate a same-model peer on the
+            # second resource (AZURE_OPENAI_BASE_WUS). HTTP is intercepted, so it never has to exist.
+            peer = deepcopy(nodes[0])
+            peer["litellm_params"]["api_base"] = "os.environ/AZURE_OPENAI_BASE_WUS"
+            nodes.append(peer)
         self.assertEqual(len(nodes), 2)
         for index, node in enumerate(nodes):
             params = node["litellm_params"]
@@ -46,7 +52,8 @@ class EncryptedContentFailoverTests(unittest.IsolatedAsyncioTestCase):
                 if value.startswith("os.environ/"):
                     name = value.split("/", 1)[1]
                     params[key] = os.environ.get(name) or env.get(name) or {
-                        "api_base": "https://original.services.ai.azure.com",
+                        "api_base": "https://original.services.ai.azure.com"
+                        if index == 0 else "https://peer.services.ai.azure.com",
                         "api_version": "2025-04-01-preview",
                     }[key]
             params["azure_ad_token"] = "offline-test-token"

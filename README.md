@@ -53,7 +53,7 @@ LiteLLM 使用 `azure/` provider 和 `DefaultAzureCredential`。在本地，它�
 | `gpt-5.6-terra` | `azure/` | Chat Completions | 5.6 fallback 链第二部署 |
 | `gpt-5.6-luna` | `azure/` | Chat Completions | 5.6 fallback 链最终部署 |
 | `gpt-6-astra` | `azure/` | Chat Completions | Foundry 上的 `gpt-6-astra` 部署 |
-| `gpt-6.2-sol` / `gpt-6.2-astra` / `gpt-6.1-terra` | `azure/` | Responses / Chat Completions | `ms-foundry-wus-xs`（westus）上的部署 |
+| `gpt-6.2-sol` / `gpt-6.2-astra` / `gpt-6.1-terra` | `azure/` | Responses / Chat Completions | 第二个资源 `AZURE_OPENAI_BASE_WUS`（ms-foundry-wus-xs, westus）上的部署 |
 | `auto` / `auto-quality` / `auto-economy` / `auto-fast` | Decision 路由 | Responses / Chat | 由 Microsoft-Decision-1.1 按回合选择模型与 effort，见下文 |
 
 `model-router` 配置了 `use_chat_completions_api: true`：客户端也可调用 LiteLLM 的
@@ -71,7 +71,7 @@ LiteLLM 使用 `azure/` provider 和 `DefaultAzureCredential`。在本地，它�
 ## GPT 加密块故障切换（实验）
 
 [config.yaml](config.yaml) 中所有 GPT 模型默认启用该机制，认证仍使用 Entra ID。
-当前只有 `gpt-6-sol` 配置了同模型组的两个资源；其他 GPT 模型组要实现跨资源切换，仍需配置同组、同部署模型的备用资源。
+目前没有模型组在两个资源上都有部署（`ms-foundry-wus-xs` 上的 `gpt-6-sol` 已下线，条目已删除）。要实现跨资源切换，需要在同一模型组里再配一个使用相同部署模型的备用资源。
 [encrypted_content_failover.py](encrypted_content_failover.py) 通过 `litellm_settings.callbacks` 加载，替代内置的
 `optional_pre_call_checks: [encrypted_content_affinity]`，不要同时启用两者，否则内置检查会先阻断跨资源切换。
 
@@ -94,7 +94,7 @@ GPT 识别支持模型组名称、`litellm_params.model` 的部署名称，以�
 .venv/bin/python -m unittest discover -s tests -p test_encrypted_content_failover.py -v
 ```
 
-[tests/test_encrypted_content_failover.py](tests/test_encrypted_content_failover.py) 使用配置中的两个资源地址，拦截所有出站异步 HTTP。
+[tests/test_encrypted_content_failover.py](tests/test_encrypted_content_failover.py) 以配置中的 `gpt-6-sol` 为原节点，在 `AZURE_OPENAI_BASE_WUS` 上模拟一个同模型的备用节点，并拦截所有出站异步 HTTP。
 先验证内置亲和检查会在原节点冷却时阻断跨资源，再注入 429、500、503、超时和连接失败，验证跨资源请求体及成功响应。
 还覆盖双向切换、同资源 Entra 亲和、完整多轮历史、流式请求首个事件前故障、备用节点的新亲和标记及不可重试错误。
 当前 28 个测试通过，包括所有 6 个已配置 GPT 模型组的离线双资源场景、新 GPT 名称、别名、首次请求重试及非 GPT 隔离。
