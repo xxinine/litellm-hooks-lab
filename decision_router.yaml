@@ -1,0 +1,155 @@
+# Decision-1.1 auto router 配置
+# 由 decision_router_hook.py 在 proxy 启动时加载（可用环境变量 DECISION_ROUTER_CONFIG 指定其他路径）。
+# 修改后需重启 litellm proxy。
+
+decision:
+  # Foundry 资源 endpoint（与 config.yaml 中的 AZURE_OPENAI_BASE 相同），调用 /providers/microsoft/v1/systemone
+  endpoint: os.environ/AZURE_OPENAI_BASE
+  # Foundry 上 Microsoft-Decision-1.1 的 deployment 名
+  deployment: Decision-1.1
+  # 默认使用 DefaultAzureCredential（az login）获取 Entra ID token；如需 key 认证，填写存放 key 的环境变量名
+  # api_key_env: DECISION_API_KEY
+  # 路由决策的总时间预算（含一次重试）。超时后按会话当前模型/默认档位继续，不会让请求失败。
+  timeout_seconds: 4.0
+  connect_timeout_seconds: 2.0
+  max_attempts: 2
+  # 连续失败 N 次后熔断，熔断期间不调用 Decision，直接走降级策略
+  circuit_breaker_failures: 3
+  circuit_breaker_cooldown_seconds: 60
+  # 新建 TLS 连接约 1~1.5s，热连接 ~0.45s：最近 30 分钟有请求时每 60s 发一个免费 GET 保持连接（0 = 关闭）
+  keepwarm_interval_seconds: 60
+  keepwarm_active_window_seconds: 1800
+
+# 档位：从便宜到强排序。description 会原样交给 Decision 模型作为 choice 选项说明，措辞直接影响路由准确率。
+# models: 同档位候选（litellm model_name），按优先级排列；不可用/上下文放不下时顺延。
+tiers:
+  - name: light
+    description: >-
+      Trivial requests: greetings, thanks, simple factual questions, translating or rephrasing short text,
+      explaining a single command or concept, tiny one-line edits, running a single obvious command,
+      checking status. No real reasoning or multi-step work.
+    models: [gpt-5.6-luna, gpt-5.4-nano]
+    reasoning_effort: low
+  - name: standard
+    description: >-
+      Routine coding or writing: implement or modify a small function or a single file, write a script,
+      fix a bug whose error message points to the cause, add a few tests, explain how some code works,
+      write docs or emails, straightforward data processing.
+    models: [gpt-5.6-terra, gpt-5.4]
+    reasoning_effort: medium
+  - name: strong
+    description: >-
+      Substantial engineering: features or refactors spanning several files or modules, debugging without
+      an obvious cause, performance or concurrency problems, integrating unfamiliar APIs, designing a
+      module or data model, careful analysis of a long document or code base.
+    models: [gpt-6-sol, gpt-5.6-sol]
+    reasoning_effort: medium
+  - name: frontier
+    description: >-
+      Hardest work: system architecture with deep trade-offs, large migrations, elusive root causes after
+      previous attempts failed, security-critical or correctness-critical code, novel algorithms,
+      mathematical proofs, research-level reasoning.
+    models: [gpt-6-astra, gpt-6.1-sol]
+    reasoning_effort: high
+
+# Decision 不可用、且会话没有历史模型时使用的档位
+default_tier: standard
+
+# 价格（USD / 1M tokens），用于"模型切换 vs prompt cache"经济性判断。
+# 未列出的模型自动从 litellm 价格表读取 azure/<model>。
+# gpt-6-sol / gpt-6.1-sol 不在 litellm 价格表中，以下为估算值，请按实际报价修正。
+prices:
+  gpt-6-sol: {input: 5.0, cached_input: 0.5, output: 30.0}
+  gpt-6.1-sol: {input: 5.0, cached_input: 0.5, output: 30.0}
+
+# 上下文窗口（tokens）。未列出的模型从 litellm 价格表读取 max_input_tokens。
+context_windows:
+  gpt-6-sol: 922000
+  gpt-6.1-sol: 922000
+
+# 用户偏好：
+#   cumulative_threshold: 选择"累计概率首次达到阈值"的最低档位；越高越偏向质量。
+#   effort_shift: 在档位默认 reasoning_effort 基础上上调/下调一级。
+#   prefer_low_latency: 同档位内优先选观测延迟最低的候选。
+preferences:
+  quality: {cumulative_threshold: 0.9, effort_shift: 1}
+  balanced: {cumulative_threshold: 0.7, effort_shift: 0}
+  economy: {cumulative_threshold: 0.5, effort_shift: 0}
+  speed: {cumulative_threshold: 0.55, effort_shift: -1, prefer_low_latency: true}
+default_preference: balanced
+
+# 对外暴露的 auto 模型名 -> 偏好（default = 依据请求头/客户端 effort/默认偏好）
+# 这些名字也必须在 config.yaml 的 model_list 中注册（作为 hook 不可用时的兜底部署）。
+aliases:
+  auto: default
+  auto-quality: quality
+  auto-economy: economy
+  auto-fast: speed
+
+# 客户端传来的 reasoning effort 被解释为用户偏好（Codex 里 /model 选择的 effort 就是这个旋钮）。
+# 实际发往上游的 effort 由路由档位决定（control_reasoning_effort: true）。
+client_effort_preferences:
+  minimal: economy
+  low: economy
+  medium: balanced
+  high: quality
+  xhigh: quality
+control_reasoning_effort: true
+
+# 多轮/切换策略
+switching:
+  upgrade_min_probability: 0.5      # 任务延续时，只有高于当前档位的概率质量 >= 该值才升级
+  new_task_min_probability: 0.6     # 降级前要求 P(新任务) >= 该值
+  escalate_min_probability: 0.6     # 用户反馈失败/要求更深入时，至少升一档
+  downgrade_min_saving_ratio: 0.25  # 降级需节省 >= 25%（已计入 prompt cache 失效成本）
+  requests_per_turn_estimate: 6     # 一个用户回合内 agent 工具循环的平均上游请求数
+  output_tokens_per_request_estimate: 600
+
+# 发给 Decision 的精简 state 预算（Decision-1.1 上下文 32K，这里控制在 ~2K tokens 以降低时延）
+state:
+  max_state_chars: 6000
+  max_previous_user_turns: 4
+  previous_user_turn_chars: 400
+  last_assistant_chars: 500
+  current_request_chars: 2600
+  context_window_margin: 0.85
+
+# 纯确认/继续/致谢类短消息（会话已有模型时），直接沿用当前模型，不调用 Decision
+continuation_phrases:
+  - 继续
+  - 继续吧
+  - 好的
+  - 好
+  - 可以
+  - 行
+  - 嗯
+  - ok
+  - okay
+  - yes
+  - y
+  - go
+  - go on
+  - continue
+  - proceed
+  - sure
+  - 好的，继续
+  - 没问题
+  - 谢谢
+  - 多谢
+  - 谢谢！
+  - thanks
+  - thank you
+  - thx
+
+session_ttl_seconds: 21600
+max_sessions: 5000
+decision_cache_ttl_seconds: 900
+
+# 负载感知：窗口内失败率超过阈值的模型组暂时不选（另外也会跳过 litellm 冷却中的部署）
+health_window_seconds: 120
+health_max_failure_ratio: 0.5
+health_min_events: 3
+
+# 路由决策日志（JSONL，默认不含消息正文；log_state_preview: true 时记录 state 前 200 字用于调试）
+log_path: logs/decision_router.jsonl
+log_state_preview: false

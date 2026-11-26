@@ -57,8 +57,65 @@ model_list:
       api_base: os.environ/AZURE_OPENAI_BASE
       api_version: os.environ/AZURE_OPENAI_API_VERSION
 
+  # --- Decision auto router 额外候选（见 decision_router.yaml 的 tiers）---
+  - model_name: gpt-5.4-nano
+    litellm_params:
+      model: azure/gpt-5.4-nano
+      api_base: os.environ/AZURE_OPENAI_BASE
+      api_version: os.environ/AZURE_OPENAI_API_VERSION
+
+  - model_name: gpt-5.4
+    litellm_params:
+      model: azure/gpt-5.4
+      api_base: os.environ/AZURE_OPENAI_BASE
+      api_version: os.environ/AZURE_OPENAI_API_VERSION
+
+  - model_name: gpt-6.1-sol
+    litellm_params:
+      model: azure/gpt-6.1-sol
+      api_base: os.environ/AZURE_OPENAI_BASE
+      api_version: os.environ/AZURE_OPENAI_API_VERSION
+
+  # --- auto 模式（Microsoft-Decision-1.1 智能路由）---
+  # decision_router_hook 在 pre-call 阶段把这些名字改写为选中的真实模型组。
+  # 下面的 azure/gpt-5.6-terra 只是 hook 未加载时的兜底部署，正常情况下不会被调用。
+  - model_name: auto
+    litellm_params:
+      model: azure/gpt-5.6-terra
+      api_base: os.environ/AZURE_OPENAI_BASE
+      api_version: os.environ/AZURE_OPENAI_API_VERSION
+    model_info:
+      description: "Decision-1.1 auto router (balanced; preference follows client reasoning effort)"
+
+  - model_name: auto-quality
+    litellm_params:
+      model: azure/gpt-5.6-terra
+      api_base: os.environ/AZURE_OPENAI_BASE
+      api_version: os.environ/AZURE_OPENAI_API_VERSION
+    model_info:
+      description: "Decision-1.1 auto router, quality first"
+
+  - model_name: auto-economy
+    litellm_params:
+      model: azure/gpt-5.6-terra
+      api_base: os.environ/AZURE_OPENAI_BASE
+      api_version: os.environ/AZURE_OPENAI_API_VERSION
+    model_info:
+      description: "Decision-1.1 auto router, cost first"
+
+  - model_name: auto-fast
+    litellm_params:
+      model: azure/gpt-5.6-terra
+      api_base: os.environ/AZURE_OPENAI_BASE
+      api_version: os.environ/AZURE_OPENAI_API_VERSION
+    model_info:
+      description: "Decision-1.1 auto router, latency first"
+
 litellm_settings:
-  callbacks: [encrypted_content_failover.encrypted_content_failover_hook]
+  callbacks:
+    - encrypted_content_failover.encrypted_content_failover_hook
+    # Microsoft-Decision-1.1 auto router：把 model=auto* 改写为具体模型组（配置见 decision_router.yaml）
+    - decision_router_hook.decision_router_hook
   # 自动使用 DefaultAzureCredential，并在过期前刷新 Entra ID token。
   enable_azure_ad_token_refresh: true
   # gpt-5.x 不接受 temperature!=1、不接受 max_tokens(只认 max_completion_tokens) 等。
@@ -72,6 +129,12 @@ router_settings:
   fallbacks:
     - gpt-5.6-sol: ["gpt-5.6-terra"]
     - gpt-5.6-terra: ["gpt-5.6-luna"]
+    # auto router 各档位的同档备选（运行时故障兜底；选路阶段的负载感知见 decision_router.yaml）
+    - gpt-5.6-luna: ["gpt-5.4-nano"]
+    - gpt-5.4: ["gpt-5.6-terra"]
+    - gpt-6-sol: ["gpt-5.6-sol"]
+    - gpt-6-astra: ["gpt-6.1-sol"]
+    - gpt-6.1-sol: ["gpt-6-astra"]
   # 自定义 callback 对所有 GPT 模型保留加密亲和，故障时允许清理 reasoning 后跨资源重试。
   # 未显式配置的 GPT 模型组由 callback 自动补齐一次重试策略；显式策略优先。
   model_group_retry_policy:

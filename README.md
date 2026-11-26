@@ -9,6 +9,10 @@
 - `tests/test_direct.py` — 不经过 litellm，使用 Entra ID token 直连 Azure 诊断
 - `tests/test_proxy.py` — 经过本地 litellm proxy 调用全部已配置模型
 - `encrypted_content_failover.py` — GPT 加密块故障切换 callback（见下文）
+- `decision_router_hook.py`、`decision_router/`、`decision_router.yaml` — Microsoft-Decision-1.1 `auto` 路由（见下文）
+- `codex/auto-models.json` — Codex 模型目录中 `auto` / `auto-fast` 条目的源文件
+- `openssl-classic-groups.cnf` — 修复 TLS 握手被重置的 OpenSSL 配置，由 `start.sh` / `start-bg.sh` 加载
+- `scripts/decision_router_report.py` — 路由日志统计
 - `docs/` — 方案与实测报告
 
 ## 快速开始
@@ -49,6 +53,7 @@ LiteLLM 使用 `azure/` provider 和 `DefaultAzureCredential`。在本地，它�
 | `gpt-5.6-terra` | `azure/` | Chat Completions | 5.6 fallback 链第二部署 |
 | `gpt-5.6-luna` | `azure/` | Chat Completions | 5.6 fallback 链最终部署 |
 | `gpt-6-astra` | `azure/` | Chat Completions | Foundry 上的 `gpt-6-astra` 部署 |
+| `auto` / `auto-quality` / `auto-economy` / `auto-fast` | Decision 路由 | Responses / Chat | 由 Microsoft-Decision-1.1 按回合选择模型与 effort，见下文 |
 
 `model-router` 配置了 `use_chat_completions_api: true`：客户端也可调用 LiteLLM 的
 `/v1/responses`，由代理转换为上游 Chat Completions，再返回 Responses 格式。
@@ -105,3 +110,34 @@ GPT 识别支持模型组名称、`litellm_params.model` 的部署名称，以�
 重启 proxy 后配置生效。
 
 完整方案见 [docs/encrypted_content_affinity_failover_solution.md](docs/encrypted_content_affinity_failover_solution.md)。
+
+## auto 模式（Microsoft-Decision-1.1 智能路由）
+
+客户端把 `model` 设为 `auto`，proxy 会在每个用户回合调用 Foundry 上的 `Decision-1.1`，依据任务难度、多轮意图（延续、新任务、闲聊、升级诉求）、prompt cache 的经济账、服务负载和用户偏好，从 4 个档位中选择模型和 reasoning effort：
+
+| 档位 | 候选（按顺序） | effort |
+|---|---|---|
+| light | gpt-5.6-luna, gpt-5.4-nano | low |
+| standard | gpt-5.6-terra, gpt-5.4 | medium |
+| strong | gpt-6-sol, gpt-5.6-sol | medium |
+| frontier | gpt-6-astra, gpt-6.1-sol | high |
+
+Agent 的工具循环续跑不调用 Decision，直接沿用当前模型；新回合约增加 0.45s。设计、实测数据和调参说明见 [docs/decision_router.md](docs/decision_router.md)，配置见 [decision_router.yaml](decision_router.yaml)。
+
+**Codex 配置**：`~/.codex/models-azure.json` 中已加入 `auto`、`auto-fast` 两个条目（源文件为 [codex/auto-models.json](codex/auto-models.json)）。使用方式：
+
+```bash
+codex -m auto                     # 临时使用
+# 或者在 ~/.codex/config.toml 中把 model = "model-router" 改为：
+#   model = "auto"
+#   model_reasoning_effort = "medium"   # low=省钱 / medium=均衡 / high=质量优先
+```
+
+**TLS 修复**：本机网络会重置带后量子密钥交换（OpenSSL 3.5 默认启用）的 TLS 握手。实测 Python 到 Foundry 的握手 16/20 失败，表现为 `500 Cannot connect` 并引发部署冷却。`start.sh` / `start-bg.sh` 现在通过 `OPENSSL_CONF` 加载 [openssl-classic-groups.cnf](openssl-classic-groups.cnf)，只使用经典密钥组（20/20 成功）。
+
+```bash
+.venv/bin/python -m unittest tests/test_decision_router.py      # 离线单测
+.venv/bin/python tests/eval_decision_router.py                  # Decision 实时评测（29 个标注用例）
+.venv/bin/python tests/e2e_decision_router.py                   # 端到端（需 proxy 运行）
+.venv/bin/python scripts/decision_router_report.py              # 路由日志统计
+```
