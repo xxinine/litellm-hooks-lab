@@ -1,0 +1,89 @@
+# litellm proxy config
+# 所有 Foundry 部署都使用 azure/ provider，通过 DefaultAzureCredential 获取 Entra ID token。
+# 本地运行前先执行 az login，当前身份需要拥有 Cognitive Services OpenAI User 角色。
+
+model_list:
+  - model_name: model-router
+    litellm_params:
+      model: azure/model-router
+      additional_drop_params: ["client_metadata"]
+      api_base: os.environ/AZURE_OPENAI_BASE
+      api_version: os.environ/AZURE_OPENAI_API_VERSION
+      use_chat_completions_api: true
+
+  # --- gpt-5.6 三个部署（sol / terra / luna）---
+  # 注意：azure/ 后面的名字必须和 Foundry 门户里的 deployment 名完全一致。
+  - model_name: gpt-5.6-sol
+    litellm_params:
+      model: azure/gpt-5.6-sol
+      api_base: os.environ/AZURE_OPENAI_BASE
+      api_version: os.environ/AZURE_OPENAI_API_VERSION
+
+  - model_name: gpt-5.6-terra
+    litellm_params:
+      model: azure/gpt-5.6-terra
+      api_base: os.environ/AZURE_OPENAI_BASE
+      api_version: os.environ/AZURE_OPENAI_API_VERSION
+
+  - model_name: gpt-5.6-luna
+    litellm_params:
+      model: azure/gpt-5.6-luna
+      api_base: os.environ/AZURE_OPENAI_BASE
+      api_version: os.environ/AZURE_OPENAI_API_VERSION
+
+  # --- gpt-6 三个部署（astra / sol / luna）---
+  - model_name: gpt-6-astra
+    litellm_params:
+      model: azure/gpt-6-astra
+      api_base: os.environ/AZURE_OPENAI_BASE
+      api_version: os.environ/AZURE_OPENAI_API_VERSION
+
+  - model_name: gpt-6-sol
+    litellm_params:
+      model: azure/gpt-6-sol
+      api_base: os.environ/AZURE_OPENAI_BASE
+      api_version: os.environ/AZURE_OPENAI_API_VERSION
+
+  - model_name: gpt-6-sol
+    litellm_params:
+      model: azure/gpt-6-sol
+      api_base: https://ms-foundry-wus-xs.services.ai.azure.com
+      api_version: os.environ/AZURE_OPENAI_API_VERSION
+      use_responses_api: true
+
+  - model_name: gpt-6-luna
+    litellm_params:
+      model: azure/gpt-6-luna
+      api_base: os.environ/AZURE_OPENAI_BASE
+      api_version: os.environ/AZURE_OPENAI_API_VERSION
+
+litellm_settings:
+  callbacks: [encrypted_content_failover.encrypted_content_failover_hook]
+  # 自动使用 DefaultAzureCredential，并在过期前刷新 Entra ID token。
+  enable_azure_ad_token_refresh: true
+  # gpt-5.x 不接受 temperature!=1、不接受 max_tokens(只认 max_completion_tokens) 等。
+  # 让 litellm 自动把不支持的参数 drop 掉，避免 400。
+  drop_params: true
+
+# router_settings 控制多部署路由 / 兜底 / 亲和性检查。
+router_settings:
+  # gpt-5.6 三个部署的 fallback 链：sol -> terra -> luna
+  # 复现客户日志里的级联兜底关系。
+  fallbacks:
+    - gpt-5.6-sol: ["gpt-5.6-terra"]
+    - gpt-5.6-terra: ["gpt-5.6-luna"]
+  # 自定义 callback 对所有 GPT 模型保留加密亲和，故障时允许清理 reasoning 后跨资源重试。
+  # 未显式配置的 GPT 模型组由 callback 自动补齐一次重试策略；显式策略优先。
+  model_group_retry_policy:
+    gpt-6-sol:
+      DefaultRetries: 1
+      BadRequestErrorRetries: 0
+      AuthenticationErrorRetries: 0
+      ContentPolicyViolationErrorRetries: 0
+      RateLimitErrorRetries: 1
+      InternalServerErrorRetries: 1
+      ServiceUnavailableErrorRetries: 1
+      TimeoutErrorRetries: 1
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY

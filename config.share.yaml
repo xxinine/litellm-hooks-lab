@@ -1,0 +1,35 @@
+# Shareable LiteLLM proxy config for Azure Foundry using Entra ID.
+# Run `az login` locally and grant that identity Cognitive Services OpenAI User.
+
+model_list:
+  # The name after azure/ must match the Foundry deployment name exactly.
+  - model_name: gpt-5.6-sol
+    litellm_params:
+      model: azure/gpt-5.6-sol
+      api_base: "https://<your-foundry-resource>.services.ai.azure.com"
+      api_version: "2024-12-01-preview"
+
+  - model_name: gpt-5.6-terra
+    litellm_params:
+      model: azure/gpt-5.6-terra
+      api_base: "https://<your-foundry-resource>.services.ai.azure.com"
+      api_version: "2024-12-01-preview"
+
+  - model_name: gpt-5.6-luna
+    litellm_params:
+      model: azure/gpt-5.6-luna
+      api_base: "https://<your-foundry-resource>.services.ai.azure.com"
+      api_version: "2024-12-01-preview"
+
+  - model_name: gpt-6-astra
+    litellm_params:
+      model: azure/gpt-6-astra
+      api_base: "https://<your-foundry-resource>.services.ai.azure.com"
+      api_version: "2024-12-01-preview"
+
+litellm_settings:
+  enable_azure_ad_token_refresh: true
+  drop_params: true
+
+general_settings:
+  master_key: "<hidden>"
