@@ -1,0 +1,18 @@
+# Restrict TLS key-exchange groups for the LiteLLM proxy process.
+#
+# Python's bundled OpenSSL 3.5 offers the post-quantum hybrid group X25519MLKEM768 by default. The
+# resulting large ClientHello is reset by a middlebox on this network: measured 2026-11-26, 16/20 TLS
+# handshakes to *.services.ai.azure.com failed with SSL EOF / ConnectionResetError, 0/20 with the groups
+# below. Failed handshakes surface in LiteLLM as "500 Cannot connect" and put deployments in cooldown.
+#
+# Loaded via OPENSSL_CONF in start.sh / start-bg.sh. Delete the export there to go back to defaults.
+openssl_conf = openssl_init
+
+[openssl_init]
+ssl_conf = ssl_module
+
+[ssl_module]
+system_default = tls_defaults
+
+[tls_defaults]
+Groups = X25519:P-256:P-384

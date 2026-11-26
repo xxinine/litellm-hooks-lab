@@ -34,4 +34,6 @@ set +a
 
 unset LITELLM_LOG
 export LITELLM_DISABLE_NO_REDIS_WARNING=true
+# Avoid TLS resets caused by post-quantum key shares (see openssl-classic-groups.cnf).
+export OPENSSL_CONF="${OPENSSL_CONF:-$SCRIPT_DIR/openssl-classic-groups.cnf}"
 exec litellm --config config.yaml --port 4000 --num_workers 1
