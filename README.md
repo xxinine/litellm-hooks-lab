@@ -18,7 +18,7 @@
 ## 快速开始
 
 ```bash
-cd /Users/xueshu/Documents/projects/litellm
+cd litellm-hooks-lab
 cp .env.example .env
 # 编辑 .env 中的 Foundry endpoint，然后登录公司租户
 az login --tenant <tenant-id>
